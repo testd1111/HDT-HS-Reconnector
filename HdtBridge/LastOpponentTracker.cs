@@ -83,6 +83,10 @@ namespace HdtBridge
         private int? opponentDurabilityAtStart;
         private int? predamagePlayerId;
         private int? predamageAmount;
+        private int? earlyPredamageRound;
+        private int? earlyPredamageOpponentId;
+        private int? earlyPredamagePlayerId;
+        private int? earlyPredamageAmount;
         private bool restoredAtCombatStart;
         private long? clientHandleAtCombatStart;
         private int gameStartGenAtCombatStart;
@@ -258,7 +262,7 @@ namespace HdtBridge
                         BeginCombatCompletionLocked(interrupted: false);
                     if (wasCombat == true && !combat)
                         BeginCombatCompletionLocked(interrupted: false);
-                    if (activeCombatOpponentId.HasValue && activeCombatRound.HasValue && round > activeCombatRound.Value)
+                    if (!completionPending && activeCombatOpponentId.HasValue && activeCombatRound.HasValue && round > activeCombatRound.Value)
                         BeginCombatCompletionLocked(interrupted: true);
 
                     if (completionPending)
@@ -288,8 +292,20 @@ namespace HdtBridge
                                 localPlayerIdAtCombatStart = localPlayerId;
                                 localDurabilityAtStart = GetDurability(players, localPlayerId);
                                 opponentDurabilityAtStart = GetDurability(players, oppId);
-                                predamagePlayerId = null;
-                                predamageAmount = null;
+                                if (earlyPredamageRound == round && earlyPredamageOpponentId == oppId)
+                                {
+                                    predamagePlayerId = earlyPredamagePlayerId;
+                                    predamageAmount = earlyPredamageAmount;
+                                }
+                                else
+                                {
+                                    predamagePlayerId = null;
+                                    predamageAmount = null;
+                                }
+                                earlyPredamageRound = null;
+                                earlyPredamageOpponentId = null;
+                                earlyPredamagePlayerId = null;
+                                earlyPredamageAmount = null;
                                 completionPending = false;
                                 completionInterrupted = false;
                                 completionSupportedSinceUtc = null;
@@ -655,6 +671,10 @@ namespace HdtBridge
             opponentDurabilityAtStart = null;
             predamagePlayerId = null;
             predamageAmount = null;
+            earlyPredamageRound = null;
+            earlyPredamageOpponentId = null;
+            earlyPredamagePlayerId = null;
+            earlyPredamageAmount = null;
             restoredAtCombatStart = false;
             clientHandleAtCombatStart = null;
             gameStartGenAtCombatStart = Volatile.Read(ref gameStartGeneration);
@@ -812,16 +832,31 @@ namespace HdtBridge
                 if (!isHero)
                     return;
 
-                int localPid;
-                int oppPid;
-                int? combatRound;
+                var localPid = 0;
+                var oppPid = 0;
+                int? combatRound = null;
+                var isEarly = false;
+                var canCheckEarly = false;
+                int? savedScheduledOpp = null;
+                int? savedScheduledRound = null;
                 lock (sync)
                 {
-                    if (!activeCombatOpponentId.HasValue || activeCombatOpponentId.Value <= 0)
+                    if (activeCombatOpponentId.HasValue && activeCombatOpponentId.Value > 0)
+                    {
+                        localPid = localPlayerIdAtCombatStart;
+                        oppPid = activeCombatOpponentId.Value;
+                        combatRound = activeCombatRound;
+                    }
+                    else if (!completionPending && hasMatchState)
+                    {
+                        canCheckEarly = true;
+                        savedScheduledOpp = scheduledOpponentId;
+                        savedScheduledRound = scheduledRound;
+                    }
+                    else
+                    {
                         return;
-                    localPid = localPlayerIdAtCombatStart;
-                    oppPid = activeCombatOpponentId.Value;
-                    combatRound = activeCombatRound;
+                    }
                 }
 
                 if (!HdtReflection.TryGetHdtCoreObjects(out var game, out _, out _))
@@ -830,6 +865,22 @@ namespace HdtBridge
                 var inCombat = Convert.ToBoolean(HdtReflection.GetMemberValue(game, "IsBattlegroundsCombatPhase") ?? false);
                 if (!inCombat)
                     return;
+
+                if (canCheckEarly)
+                {
+                    var currentRound = GetTurnNumber(game);
+                    var candidateOpp = (savedScheduledOpp.HasValue && savedScheduledRound == currentRound)
+                        ? savedScheduledOpp.Value
+                        : (GetScheduledOpponentPlayerId(game) ?? 0);
+                    var liveLocalPid = GetLocalPlayerId(game);
+                    if (currentRound <= 0 || candidateOpp <= 0 || liveLocalPid <= 0)
+                        return;
+
+                    localPid = liveLocalPid;
+                    oppPid = candidateOpp;
+                    combatRound = currentRound;
+                    isEarly = true;
+                }
 
                 var playerIdTag = HdtReflection.ResolveGameTag("PLAYER_ID");
                 var entityPid = playerIdTag != null ? GetTag(entity, playerIdTag) : 0;
@@ -845,12 +896,20 @@ namespace HdtBridge
 
                 if (isLocal || isOpp)
                 {
+                    var damagedPid = isLocal ? localPid : oppPid;
                     lock (sync)
                     {
                         if (activeCombatOpponentId == oppPid && activeCombatRound == combatRound)
                         {
-                            predamagePlayerId = isLocal ? localPid : oppPid;
+                            predamagePlayerId = damagedPid;
                             predamageAmount = damageValue;
+                        }
+                        else if (isEarly && !activeCombatOpponentId.HasValue && !completionPending && hasMatchState)
+                        {
+                            earlyPredamageRound = combatRound;
+                            earlyPredamageOpponentId = oppPid;
+                            earlyPredamagePlayerId = damagedPid;
+                            earlyPredamageAmount = damageValue;
                         }
                     }
                 }

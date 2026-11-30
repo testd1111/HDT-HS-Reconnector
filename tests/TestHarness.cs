@@ -1757,6 +1757,157 @@ class TestHarness
             }
         });
 
+        Test("LastOpponentTracker preserves PREDAMAGE on ghost win, early combat predamage, and clears on reconnect or round jump", () =>
+        {
+            Hearthstone_Deck_Tracker.API.GameEvents.Reset();
+            var game = new Hearthstone_Deck_Tracker.Hearthstone.GameV2();
+            var overlay = new Hearthstone_Deck_Tracker.Windows.OverlayWindow();
+            Hearthstone_Deck_Tracker.Core.Game = game;
+            Hearthstone_Deck_Tracker.Core.Overlay = overlay;
+            try
+            {
+                game.IsInMenu = false;
+                game.IsBattlegroundsMatch = true;
+                game.IsBattlegroundsSoloMatch = true;
+                game.CurrentGameType = "GT_BATTLEGROUNDS";
+                game.MetaData.ServerInfo.GameHandle = 666123u;
+                game.CurrentGameStats = new Hearthstone_Deck_Tracker.Hearthstone.FakeGameStats
+                {
+                    GameId = Guid.NewGuid(),
+                    StartTime = DateTime.UtcNow.AddMinutes(-2),
+                    Result = "None"
+                };
+
+                var playerEntity = new Hearthstone_Deck_Tracker.Hearthstone.Entities.Entity(1);
+                playerEntity.SetTag(HearthDb.Enums.GameTag.PLAYER_ID, 1);
+                game.PlayerEntity = playerEntity;
+
+                for (var p = 1; p <= 8; p++)
+                {
+                    var h = new Hearthstone_Deck_Tracker.Hearthstone.Entities.Entity(100 + p)
+                    {
+                        CardId = "HERO_" + p,
+                        IsHero = true,
+                        Health = p == 3 ? 0 : 30
+                    };
+                    h.SetTag(HearthDb.Enums.GameTag.PLAYER_ID, p);
+                    h.SetTag(HearthDb.Enums.GameTag.PLAYER_LEADERBOARD_PLACE, p);
+                    h.SetTag(HearthDb.Enums.GameTag.ARMOR, p == 3 ? 0 : 5);
+                    game.Entities[100 + p] = h;
+                }
+
+                var ghostCombatHero = new Hearthstone_Deck_Tracker.Hearthstone.Entities.Entity(19440)
+                {
+                    CardId = "TB_BaconShop_HERO_KelThuzad",
+                    IsHero = true,
+                    Health = 30
+                };
+                ghostCombatHero.SetTag(HearthDb.Enums.GameTag.PLAYER_ID, 3);
+
+                using (var tracker = new HdtBridge.LastOpponentTracker())
+                {
+                    tracker.TrySubscribeGameEvents();
+                    var t = DateTime.UtcNow;
+
+                    // 1. Normal ghost win with OnEntityWillTakeDamage + OnTurnStart("Player") -> Win 11
+                    game.TurnNumber = 13;
+                    game.IsBattlegroundsCombatPhase = false;
+                    playerEntity.SetTag(HearthDb.Enums.GameTag.NEXT_OPPONENT_PLAYER_ID, 3);
+                    tracker.ProcessTick(game, overlay, t);
+
+                    game.IsBattlegroundsCombatPhase = true;
+                    tracker.ProcessTick(game, overlay, t = t.AddMilliseconds(250));
+
+                    Hearthstone_Deck_Tracker.API.GameEvents.OnEntityWillTakeDamage.Execute(
+                        new Hearthstone_Deck_Tracker.API.PredamageInfo(ghostCombatHero, 11));
+                    Hearthstone_Deck_Tracker.API.GameEvents.OnEntityWillTakeDamage.Execute(
+                        new Hearthstone_Deck_Tracker.API.PredamageInfo(ghostCombatHero, 0));
+                    Hearthstone_Deck_Tracker.API.GameEvents.OnEntityWillTakeDamage.Execute(
+                        new Hearthstone_Deck_Tracker.API.PredamageInfo(ghostCombatHero, 11));
+
+                    playerEntity.SetTag(HearthDb.Enums.GameTag.BACON_WON_LAST_COMBAT, 1);
+                    Hearthstone_Deck_Tracker.API.GameEvents.OnTurnStart.Execute("Player");
+                    game.IsBattlegroundsCombatPhase = false;
+                    game.TurnNumber = 14;
+                    tracker.ProcessTick(game, overlay, t = t.AddMilliseconds(250));
+                    tracker.ProcessTick(game, overlay, t = t.AddMilliseconds(250));
+                    Check(tracker.LastOpponentPlayerId == 3
+                        && tracker.LastOutcome == HdtBridge.CombatOutcome.Win
+                        && tracker.LastDamage == 11,
+                        "normal ghost win should preserve PREDAMAGE=11, got opp=" + tracker.LastOpponentPlayerId
+                        + " out=" + tracker.LastOutcome + " dmg=" + tracker.LastDamage);
+
+                    // 2. Early PREDAMAGE before first combat PollTick -> adopted on combat start -> Win 14
+                    playerEntity.SetTag(HearthDb.Enums.GameTag.BACON_WON_LAST_COMBAT, 0);
+                    playerEntity.SetTag(HearthDb.Enums.GameTag.NEXT_OPPONENT_PLAYER_ID, 3);
+                    tracker.ProcessTick(game, overlay, t = t.AddMilliseconds(250));
+
+                    game.IsBattlegroundsCombatPhase = true;
+                    Hearthstone_Deck_Tracker.API.GameEvents.OnEntityWillTakeDamage.Execute(
+                        new Hearthstone_Deck_Tracker.API.PredamageInfo(ghostCombatHero, 14));
+                    tracker.ProcessTick(game, overlay, t = t.AddMilliseconds(250));
+
+                    playerEntity.SetTag(HearthDb.Enums.GameTag.BACON_WON_LAST_COMBAT, 1);
+                    game.IsBattlegroundsCombatPhase = false;
+                    game.TurnNumber = 15;
+                    tracker.ProcessTick(game, overlay, t = t.AddMilliseconds(250));
+                    tracker.ProcessTick(game, overlay, t = t.AddMilliseconds(250));
+                    Check(tracker.LastOpponentPlayerId == 3
+                        && tracker.LastOutcome == HdtBridge.CombatOutcome.Win
+                        && tracker.LastDamage == 14,
+                        "early combat PREDAMAGE=14 was not adopted, got opp=" + tracker.LastOpponentPlayerId
+                        + " out=" + tracker.LastOutcome + " dmg=" + tracker.LastDamage);
+
+                    // 3. Ghost win with reconnect still clears PREDAMAGE -> Win null
+                    playerEntity.SetTag(HearthDb.Enums.GameTag.BACON_WON_LAST_COMBAT, 0);
+                    playerEntity.SetTag(HearthDb.Enums.GameTag.NEXT_OPPONENT_PLAYER_ID, 3);
+                    tracker.ProcessTick(game, overlay, t = t.AddMilliseconds(250));
+                    game.IsBattlegroundsCombatPhase = true;
+                    tracker.ProcessTick(game, overlay, t = t.AddMilliseconds(250));
+
+                    Hearthstone_Deck_Tracker.API.GameEvents.OnEntityWillTakeDamage.Execute(
+                        new Hearthstone_Deck_Tracker.API.PredamageInfo(ghostCombatHero, 9));
+                    tracker.OnReconnectTriggered();
+
+                    playerEntity.SetTag(HearthDb.Enums.GameTag.BACON_WON_LAST_COMBAT, 1);
+                    game.IsBattlegroundsCombatPhase = false;
+                    game.TurnNumber = 16;
+                    tracker.ProcessTick(game, overlay, t = t.AddMilliseconds(250));
+                    tracker.ProcessTick(game, overlay, t = t.AddMilliseconds(250));
+                    Check(tracker.LastOpponentPlayerId == 3
+                        && tracker.LastOutcome == HdtBridge.CombatOutcome.Win
+                        && tracker.LastDamage == null,
+                        "reconnect ghost win should clear PREDAMAGE, got out=" + tracker.LastOutcome + " dmg=" + tracker.LastDamage);
+
+                    // 4. Interrupted round jump while IsBattlegroundsCombatPhase stays true clears PREDAMAGE -> Win null
+                    playerEntity.SetTag(HearthDb.Enums.GameTag.BACON_WON_LAST_COMBAT, 0);
+                    playerEntity.SetTag(HearthDb.Enums.GameTag.NEXT_OPPONENT_PLAYER_ID, 3);
+                    tracker.ProcessTick(game, overlay, t = t.AddMilliseconds(250));
+                    game.IsBattlegroundsCombatPhase = true;
+                    tracker.ProcessTick(game, overlay, t = t.AddMilliseconds(250));
+
+                    Hearthstone_Deck_Tracker.API.GameEvents.OnEntityWillTakeDamage.Execute(
+                        new Hearthstone_Deck_Tracker.API.PredamageInfo(ghostCombatHero, 12));
+
+                    playerEntity.SetTag(HearthDb.Enums.GameTag.BACON_WON_LAST_COMBAT, 1);
+                    // Combat phase stayed true, no OnTurnStart, round jumped 16 -> 17
+                    game.TurnNumber = 17;
+                    tracker.ProcessTick(game, overlay, t = t.AddMilliseconds(250));
+                    tracker.ProcessTick(game, overlay, t = t.AddMilliseconds(250));
+                    Check(tracker.LastOpponentPlayerId == 3
+                        && tracker.LastOutcome == HdtBridge.CombatOutcome.Win
+                        && tracker.LastDamage == null,
+                        "interrupted round jump without combat exit should clear PREDAMAGE, got out=" + tracker.LastOutcome + " dmg=" + tracker.LastDamage);
+                }
+            }
+            finally
+            {
+                Hearthstone_Deck_Tracker.API.GameEvents.Reset();
+                Hearthstone_Deck_Tracker.Core.Game = null;
+                Hearthstone_Deck_Tracker.Core.Overlay = null;
+            }
+        });
+
         Console.WriteLine("Failures: " + failures);
         return failures == 0 ? 0 : 1;
     }
@@ -1869,6 +2020,11 @@ namespace Hearthstone_Deck_Tracker.API
         public int Count => items.Count;
         public void Add(Action<T> action) => items.Add(action);
         public void Clear() => items.Clear();
+        public void Execute(T arg)
+        {
+            foreach (var item in items.ToArray())
+                item(arg);
+        }
     }
 
     public class ActionList
@@ -1877,6 +2033,23 @@ namespace Hearthstone_Deck_Tracker.API
         public int Count => items.Count;
         public void Add(Action action) => items.Add(action);
         public void Clear() => items.Clear();
+        public void Execute()
+        {
+            foreach (var item in items.ToArray())
+                item();
+        }
+    }
+
+    public class PredamageInfo
+    {
+        public object Entity { get; }
+        public int Value { get; }
+
+        public PredamageInfo(object entity, int value)
+        {
+            Entity = entity;
+            Value = value;
+        }
     }
 
     public static class GameEvents
