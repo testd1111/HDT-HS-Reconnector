@@ -1908,6 +1908,135 @@ class TestHarness
             }
         });
 
+        Test("LastOpponentTracker handles between-poll combat, early-PREDAMAGE reconnect, and reassigned opponent before combat", () =>
+        {
+            Hearthstone_Deck_Tracker.API.GameEvents.Reset();
+            var game = new Hearthstone_Deck_Tracker.Hearthstone.GameV2();
+            var overlay = new Hearthstone_Deck_Tracker.Windows.OverlayWindow();
+            Hearthstone_Deck_Tracker.Core.Game = game;
+            Hearthstone_Deck_Tracker.Core.Overlay = overlay;
+            try
+            {
+                game.IsInMenu = false;
+                game.IsBattlegroundsMatch = true;
+                game.IsBattlegroundsSoloMatch = true;
+                game.CurrentGameType = "GT_BATTLEGROUNDS";
+                game.MetaData.ServerInfo.GameHandle = 666789u;
+                game.CurrentGameStats = new Hearthstone_Deck_Tracker.Hearthstone.FakeGameStats
+                {
+                    GameId = Guid.NewGuid(),
+                    StartTime = DateTime.UtcNow.AddMinutes(-2),
+                    Result = "None"
+                };
+
+                var playerEntity = new Hearthstone_Deck_Tracker.Hearthstone.Entities.Entity(1);
+                playerEntity.SetTag(HearthDb.Enums.GameTag.PLAYER_ID, 1);
+                game.PlayerEntity = playerEntity;
+
+                for (var p = 1; p <= 8; p++)
+                {
+                    var h = new Hearthstone_Deck_Tracker.Hearthstone.Entities.Entity(100 + p)
+                    {
+                        CardId = "HERO_" + p,
+                        IsHero = true,
+                        Health = p == 3 ? 0 : 30
+                    };
+                    h.SetTag(HearthDb.Enums.GameTag.PLAYER_ID, p);
+                    h.SetTag(HearthDb.Enums.GameTag.PLAYER_LEADERBOARD_PLACE, p);
+                    h.SetTag(HearthDb.Enums.GameTag.ARMOR, p == 3 ? 0 : 5);
+                    game.Entities[100 + p] = h;
+                }
+
+                var ghostCombatHero = new Hearthstone_Deck_Tracker.Hearthstone.Entities.Entity(19441)
+                {
+                    CardId = "TB_BaconShop_HERO_KelThuzad",
+                    IsHero = true,
+                    Health = 30
+                };
+                ghostCombatHero.SetTag(HearthDb.Enums.GameTag.PLAYER_ID, 3);
+
+                using (var tracker = new HdtBridge.LastOpponentTracker())
+                {
+                    tracker.TrySubscribeGameEvents();
+                    var t = DateTime.UtcNow;
+
+                    // 1. Entire combat + transition to next recruit occurs between two ProcessTick polls -> Win 14
+                    game.TurnNumber = 10;
+                    game.IsBattlegroundsCombatPhase = false;
+                    playerEntity.SetTag(HearthDb.Enums.GameTag.NEXT_OPPONENT_PLAYER_ID, 3);
+                    tracker.ProcessTick(game, overlay, t);
+
+                    game.IsBattlegroundsCombatPhase = true;
+                    Hearthstone_Deck_Tracker.API.GameEvents.OnEntityWillTakeDamage.Execute(
+                        new Hearthstone_Deck_Tracker.API.PredamageInfo(ghostCombatHero, 14));
+                    playerEntity.SetTag(HearthDb.Enums.GameTag.BACON_WON_LAST_COMBAT, 1);
+                    game.IsBattlegroundsCombatPhase = false;
+                    game.TurnNumber = 11;
+
+                    tracker.ProcessTick(game, overlay, t = t.AddMilliseconds(250));
+                    tracker.ProcessTick(game, overlay, t = t.AddMilliseconds(250));
+                    Check(tracker.LastOpponentPlayerId == 3
+                        && tracker.LastOutcome == HdtBridge.CombatOutcome.Win
+                        && tracker.LastDamage == 14,
+                        "between-poll ghost combat lost result: opp=" + tracker.LastOpponentPlayerId
+                        + " out=" + tracker.LastOutcome + " dmg=" + tracker.LastDamage);
+
+                    // 2. Reconnect triggered AFTER early PREDAMAGE but BEFORE first combat poll -> Win null
+                    playerEntity.SetTag(HearthDb.Enums.GameTag.BACON_WON_LAST_COMBAT, 0);
+                    playerEntity.SetTag(HearthDb.Enums.GameTag.NEXT_OPPONENT_PLAYER_ID, 3);
+                    tracker.ProcessTick(game, overlay, t = t.AddMilliseconds(250));
+
+                    game.IsBattlegroundsCombatPhase = true;
+                    Hearthstone_Deck_Tracker.API.GameEvents.OnEntityWillTakeDamage.Execute(
+                        new Hearthstone_Deck_Tracker.API.PredamageInfo(ghostCombatHero, 14));
+                    tracker.OnReconnectTriggered();
+                    // Duplicate PREDAMAGE must not clear the interrupted flag
+                    Hearthstone_Deck_Tracker.API.GameEvents.OnEntityWillTakeDamage.Execute(
+                        new Hearthstone_Deck_Tracker.API.PredamageInfo(ghostCombatHero, 14));
+
+                    tracker.ProcessTick(game, overlay, t = t.AddMilliseconds(250));
+                    playerEntity.SetTag(HearthDb.Enums.GameTag.BACON_WON_LAST_COMBAT, 1);
+                    game.IsBattlegroundsCombatPhase = false;
+                    game.TurnNumber = 12;
+                    tracker.ProcessTick(game, overlay, t = t.AddMilliseconds(250));
+                    tracker.ProcessTick(game, overlay, t = t.AddMilliseconds(250));
+                    Check(tracker.LastOpponentPlayerId == 3
+                        && tracker.LastOutcome == HdtBridge.CombatOutcome.Win
+                        && tracker.LastDamage == null,
+                        "early-PREDAMAGE reconnect should clear damage, got opp=" + tracker.LastOpponentPlayerId
+                        + " out=" + tracker.LastOutcome + " dmg=" + tracker.LastDamage);
+
+                    // 3. Assigned opponent changes from 2 to 3 right before early PREDAMAGE -> Win 14 vs 3
+                    playerEntity.SetTag(HearthDb.Enums.GameTag.BACON_WON_LAST_COMBAT, 0);
+                    playerEntity.SetTag(HearthDb.Enums.GameTag.NEXT_OPPONENT_PLAYER_ID, 2);
+                    tracker.ProcessTick(game, overlay, t = t.AddMilliseconds(250));
+
+                    playerEntity.SetTag(HearthDb.Enums.GameTag.NEXT_OPPONENT_PLAYER_ID, 3);
+                    game.IsBattlegroundsCombatPhase = true;
+                    Hearthstone_Deck_Tracker.API.GameEvents.OnEntityWillTakeDamage.Execute(
+                        new Hearthstone_Deck_Tracker.API.PredamageInfo(ghostCombatHero, 14));
+                    tracker.ProcessTick(game, overlay, t = t.AddMilliseconds(250));
+
+                    playerEntity.SetTag(HearthDb.Enums.GameTag.BACON_WON_LAST_COMBAT, 1);
+                    game.IsBattlegroundsCombatPhase = false;
+                    game.TurnNumber = 13;
+                    tracker.ProcessTick(game, overlay, t = t.AddMilliseconds(250));
+                    tracker.ProcessTick(game, overlay, t = t.AddMilliseconds(250));
+                    Check(tracker.LastOpponentPlayerId == 3
+                        && tracker.LastOutcome == HdtBridge.CombatOutcome.Win
+                        && tracker.LastDamage == 14,
+                        "reassigned opponent 2->3 before early PREDAMAGE lost exact damage: opp=" + tracker.LastOpponentPlayerId
+                        + " out=" + tracker.LastOutcome + " dmg=" + tracker.LastDamage);
+                }
+            }
+            finally
+            {
+                Hearthstone_Deck_Tracker.API.GameEvents.Reset();
+                Hearthstone_Deck_Tracker.Core.Game = null;
+                Hearthstone_Deck_Tracker.Core.Overlay = null;
+            }
+        });
+
         Console.WriteLine("Failures: " + failures);
         return failures == 0 ? 0 : 1;
     }
