@@ -1,8 +1,8 @@
 # HDT-HS-Reconnector
 
-[**Русский**](README.ru.md) · [**Download for Windows x64**](https://github.com/testd1111/HDT-HS-Reconnector/releases/latest) · [**SHOW PING**](PING.md)
+[**Русский**](README.ru.md) · [**Download for Windows x64 (No Install)**](https://github.com/testd1111/HDT-HS-Reconnector/releases/latest) · [**SHOW PING**](PING.md)
 
-A standalone Windows app for reconnecting to your current Hearthstone match while preserving Hearthstone Deck Tracker Battlegrounds data.
+A portable Windows app — **no installation required, just download and run**. Reconnects you to your current Hearthstone match while preserving Hearthstone Deck Tracker Battlegrounds data.
 
 > When Hearthstone Deck Tracker supported plugins, they had direct access to tracker match data (past opponent boards, tavern tiers, triples, etc.). Without plugin support, a regular reconnect loses this data in HDT.
 >

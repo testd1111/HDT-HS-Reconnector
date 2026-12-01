@@ -1,8 +1,8 @@
 # HDT-HS-Reconnector
 
-[**English**](README.md) · [**Скачать для Windows x64**](https://github.com/testd1111/HDT-HS-Reconnector/releases/latest) · [**SHOW PING**](PING.ru.md)
+[**English**](README.md) · [**Скачать для Windows x64 (без установки)**](https://github.com/testd1111/HDT-HS-Reconnector/releases/latest) · [**SHOW PING**](PING.ru.md)
 
-Отдельная программа для Windows, которая переподключает к текущему матчу Hearthstone и сохраняет данные Полей сражений в Hearthstone Deck Tracker.
+Портативная программа для Windows — **не требует установки, просто скачайте и запустите**. Переподключает к текущему матчу Hearthstone и сохраняет данные Полей сражений в Hearthstone Deck Tracker.
 
 > Раньше плагины для Hearthstone Deck Tracker имели прямой доступ к данным игры (прошлые столы противников, уровни таверны, триплеты и т. д.). Без поддержки плагинов при обычном реконнекте эти данные в HDT теряются.
 >
