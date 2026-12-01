@@ -753,7 +753,7 @@ class TestHarness
             finally { File.Delete(path); }
         });
 
-        Test("NetworkProbe detects region after 256 KiB and scanner continues incrementally across split lines and truncation", () =>
+        Test("NetworkProbe detects region after 256 KiB and scanner continues incrementally across split lines, truncation, and in-place overwrites", () =>
         {
             var path = Path.GetTempFileName();
             try
@@ -765,18 +765,86 @@ class TestHarness
                 File.WriteAllText(path, sb.ToString() + "Region: EU\n", new UTF8Encoding(false));
                 Check(NetworkProbe.ReadRegion(path) == "EU", "ReadRegion missed Region: EU after 256 KiB");
 
-                // Incremental RegionLogScanner across split line and truncation
+                // Incremental RegionLogScanner across split line, login-to-client upgrade, and truncation
                 var scanner = new NetworkProbe.RegionLogScanner();
-                File.WriteAllText(path, sb.ToString() + "Regi", new UTF8Encoding(false));
-                Check(scanner.Scan(path) == null, "incomplete region line matched prematurely");
-                File.AppendAllText(path, "on: US\n", new UTF8Encoding(false));
-                Check(scanner.Scan(path) == "US", "scanner did not complete split region line");
+                File.WriteAllText(path, sb.ToString() + "Connecting to server. address=us.actual.battle.net port=1119\nRegi", new UTF8Encoding(false));
+                Check(scanner.Scan(path) == "US", "initial login region not detected");
+                File.AppendAllText(path, "on: KR\n", new UTF8Encoding(false));
+                Check(scanner.Scan(path) == "ASIA", "scanner did not upgrade login region after split client region line");
 
                 // Truncate file with a different region -> scanner must reset and read from start
-                File.WriteAllText(path, "Region: ASIA\n", new UTF8Encoding(false));
-                Check(scanner.Scan(path) == "ASIA", "scanner did not reset after truncation");
+                File.WriteAllText(path, "Region: EU\n", new UTF8Encoding(false));
+                Check(scanner.Scan(path) == "EU", "scanner did not reset after truncation");
+
+                // Same-length overwrite replacing non-region text with Region: KR
+                var blankLine = "xxxxxxxxxx\n";
+                var krLine = "Region: KR\n";
+                Check(blankLine.Length == krLine.Length, "test region lines must match length");
+                var overwriteScanner = new NetworkProbe.RegionLogScanner();
+                File.WriteAllText(path, blankLine, new UTF8Encoding(false));
+                Check(overwriteScanner.Scan(path) == null, "unexpected region before overwrite");
+                File.WriteAllText(path, krLine, new UTF8Encoding(false));
+                Check(overwriteScanner.Scan(path) == "ASIA", "scanner missed same-length head overwrite");
+
+                // Same-length middle overwrite preserving >512B head and >256B tail
+                var head = new string('H', 600) + "\n";
+                var tail = new string('T', 600) + "\n";
+                File.WriteAllText(path, head + blankLine + tail, new UTF8Encoding(false));
+                Check(overwriteScanner.Scan(path) == null, "stale region survived reset");
+                File.WriteAllText(path, head + krLine + tail, new UTF8Encoding(false));
+                Check(overwriteScanner.Scan(path) == "ASIA", "scanner missed same-length middle overwrite");
+
+                // Overwrite removing region must clear cached region
+                File.WriteAllText(path, head + blankLine + tail, new UTF8Encoding(false));
+                Check(overwriteScanner.Scan(path) == null, "stale region survived region removal overwrite");
             }
             finally { File.Delete(path); }
+        });
+
+        Test("custom Hearthstone directory strips paired quotes and rejects invalid paths without crashing", () =>
+        {
+            var tempRoot = Path.Combine(Path.GetTempPath(), "hdt-hs-quoted-" + Guid.NewGuid().ToString("N"));
+            var settingsPath = Path.GetTempFileName();
+            var originalCustomDir = AppSettings.Instance.CustomHearthstoneDirectory;
+            try
+            {
+                Directory.CreateDirectory(Path.Combine(tempRoot, "Logs"));
+                var quoted = "\"" + tempRoot + "\"";
+
+                Check(HearthstoneLocator.TryNormalizeCustomDirectory(quoted, out var normalized)
+                    && string.Equals(normalized, tempRoot, StringComparison.Ordinal),
+                    "paired quotes were not stripped");
+                Check(string.Equals(HearthstoneLocator.FindHearthstoneDirectory(quoted), tempRoot, StringComparison.OrdinalIgnoreCase),
+                    "FindHearthstoneDirectory failed on quoted path");
+
+                foreach (var invalid in new[] { "\"" + tempRoot, tempRoot + "|bad", tempRoot + "<bad>", "C::\\BadPath", tempRoot + "\\*" })
+                {
+                    Check(!HearthstoneLocator.TryNormalizeCustomDirectory(invalid, out _), "invalid path was accepted: " + invalid);
+                    HearthstoneLocator.FindHearthstoneDirectory(invalid);
+                    Check(HearthstoneLocator.FindLatestLogFile(invalid) == null, "FindLatestLogFile accepted invalid path: " + invalid);
+                }
+
+                // Already-saved quoted path loads cleanly and unquotes
+                File.WriteAllText(settingsPath, "<AppSettings><CustomHearthstoneDirectory>&quot;" + tempRoot + "&quot;</CustomHearthstoneDirectory></AppSettings>");
+                AppSettings.Load(settingsPath);
+                Check(string.Equals(AppSettings.Instance.CustomHearthstoneDirectory, tempRoot, StringComparison.Ordinal),
+                    "saved quoted directory was not normalized on load");
+
+                // Already-saved invalid path clears safely and does not break controller startup/apply
+                File.WriteAllText(settingsPath, "<AppSettings><CustomHearthstoneDirectory>bad|path&quot;</CustomHearthstoneDirectory></AppSettings>");
+                AppSettings.Load(settingsPath);
+                Check(AppSettings.Instance.CustomHearthstoneDirectory == string.Empty, "saved invalid directory was not cleared on load");
+                using (var controller = new ReconnectController(Dispatcher.CurrentDispatcher))
+                {
+                    controller.ApplySettings();
+                }
+            }
+            finally
+            {
+                AppSettings.Instance.CustomHearthstoneDirectory = originalCustomDir;
+                if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, true);
+                File.Delete(settingsPath);
+            }
         });
 
         Test("HdtBridgeClient parses CHECK responses for ready, partial, and error states", () =>

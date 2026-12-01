@@ -71,13 +71,50 @@ namespace HS_Reconnector.Core
             }
         }
 
+        internal static bool TryNormalizeCustomDirectory(string rawPath, out string normalized)
+        {
+            normalized = string.Empty;
+            if (string.IsNullOrWhiteSpace(rawPath))
+                return true;
+
+            var candidate = rawPath.Trim();
+            while (candidate.Length >= 2 && candidate[0] == '"' && candidate[candidate.Length - 1] == '"')
+                candidate = candidate.Substring(1, candidate.Length - 2).Trim();
+
+            if (candidate.Length == 0)
+                return true;
+
+            if (candidate.IndexOfAny(Path.GetInvalidPathChars()) >= 0
+                || candidate.IndexOf('*') >= 0
+                || candidate.IndexOf('?') >= 0)
+            {
+                return false;
+            }
+
+            try
+            {
+                Path.GetFullPath(Path.Combine(candidate, "Logs"));
+                normalized = candidate;
+                return true;
+            }
+            catch (ArgumentException) { return false; }
+            catch (NotSupportedException) { return false; }
+            catch (PathTooLongException) { return false; }
+        }
+
         public static string FindHearthstoneDirectory(string customDirectory = null)
         {
-            if (!string.IsNullOrWhiteSpace(customDirectory))
+            if (TryNormalizeCustomDirectory(customDirectory, out var normalizedCustom)
+                && !string.IsNullOrEmpty(normalizedCustom))
             {
-                var trimmed = customDirectory.Trim();
-                if (Directory.Exists(Path.Combine(trimmed, "Logs")))
-                    return trimmed;
+                try
+                {
+                    if (Directory.Exists(Path.Combine(normalizedCustom, "Logs")))
+                        return normalizedCustom;
+                }
+                catch (ArgumentException) { }
+                catch (NotSupportedException) { }
+                catch (PathTooLongException) { }
             }
 
             var fromProcess = TryFindFromRunningProcess();
@@ -105,10 +142,21 @@ namespace HS_Reconnector.Core
 
         public static string FindLatestLogFile(string hearthstoneDirectory, DateTime notBeforeUtc = default)
         {
-            if (string.IsNullOrWhiteSpace(hearthstoneDirectory))
+            if (!TryNormalizeCustomDirectory(hearthstoneDirectory, out var normalizedDirectory)
+                || string.IsNullOrEmpty(normalizedDirectory))
+            {
                 return null;
+            }
 
-            var logRoot = Path.Combine(hearthstoneDirectory, "Logs");
+            string logRoot;
+            try
+            {
+                logRoot = Path.Combine(normalizedDirectory, "Logs");
+            }
+            catch (ArgumentException) { return null; }
+            catch (NotSupportedException) { return null; }
+            catch (PathTooLongException) { return null; }
+
             if (!Directory.Exists(logRoot))
                 return null;
 
@@ -119,6 +167,8 @@ namespace HS_Reconnector.Core
             }
             catch (IOException) { return null; }
             catch (UnauthorizedAccessException) { return null; }
+            catch (ArgumentException) { return null; }
+            catch (NotSupportedException) { return null; }
 
             foreach (var dir in sessions.OrderByDescending(d => d.CreationTimeUtc))
             {
@@ -198,8 +248,10 @@ namespace HS_Reconnector.Core
                     using (var key = baseKey.OpenSubKey(entry.Item2))
                     {
                         var location = key?.GetValue("InstallLocation") as string;
-                        if (!string.IsNullOrWhiteSpace(location) && Directory.Exists(location))
-                            return location;
+                        if (TryNormalizeCustomDirectory(location, out var normalizedLocation)
+                            && !string.IsNullOrEmpty(normalizedLocation)
+                            && Directory.Exists(normalizedLocation))
+                            return normalizedLocation;
                     }
                 }
                 catch

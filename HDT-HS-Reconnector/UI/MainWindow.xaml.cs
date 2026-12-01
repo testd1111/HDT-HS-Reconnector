@@ -62,8 +62,11 @@ namespace HS_Reconnector.UI
         private readonly Version installedVersion;
         private Key draftHotkey;
         private HotkeyModifiers draftModifiers;
+        private Key hotkeyBeforeEdit;
+        private HotkeyModifiers modifiersBeforeEdit;
         private Key failedHotkey = Key.None;
         private HotkeyModifiers failedModifiers = HotkeyModifiers.None;
+        private bool hsPathInvalid;
         private bool loadingDraft;
         private bool allowExit;
         private bool logInitialized;
@@ -394,6 +397,8 @@ namespace HS_Reconnector.UI
 
             if (failedHotkey != Key.None)
                 HotkeyErrorText.Text = Localization.Format("HotkeyRegisterFailed", FormatHotkey(failedModifiers, failedHotkey));
+            if (hsPathInvalid)
+                HsPathErrorText.Text = Localization.Get("HsPathInvalid");
 
             UpdateState(controller.GetSnapshot());
         }
@@ -1114,6 +1119,17 @@ namespace HS_Reconnector.UI
 
         private void SaveSettingsButton_Click(object sender, RoutedEventArgs e)
         {
+            if (!HearthstoneLocator.TryNormalizeCustomDirectory(HsPathTextBox.Text, out var normalizedHsPath))
+            {
+                ShowHsPathError();
+                if (!TabBehavior.IsSelected)
+                    MainTabs.SelectedItem = TabBehavior;
+                return;
+            }
+            ClearHsPathError();
+            if (!string.Equals(HsPathTextBox.Text, normalizedHsPath, StringComparison.Ordinal))
+                HsPathTextBox.Text = normalizedHsPath;
+
             var s = AppSettings.Instance;
             var oldMini = s.UseMiniOverlay;
             var oldScalePercent = s.OverlayScalePercent;
@@ -1146,7 +1162,7 @@ namespace HS_Reconnector.UI
             s.MinimizeToTrayOnMinimize = MinimizeToTrayOnMinimizeCheck.IsChecked == true;
             s.StartMinimizedToTray = StartMinimizedCheck.IsChecked == true;
             s.CheckForUpdatesOnStartup = CheckUpdatesOnStartupCheck.IsChecked == true;
-            s.CustomHearthstoneDirectory = HsPathTextBox.Text;
+            s.CustomHearthstoneDirectory = normalizedHsPath;
 
             var selectedLang = (LanguageCombo.SelectedItem as ComboBoxItem)?.Tag as string ?? "auto";
             var languageChanged = !string.Equals(s.Language, selectedLang, StringComparison.OrdinalIgnoreCase);
@@ -1214,12 +1230,37 @@ namespace HS_Reconnector.UI
             using (var dialog = new System.Windows.Forms.FolderBrowserDialog())
             {
                 dialog.Description = Localization.Get("FolderDialogDesc");
-                if (Directory.Exists(HsPathTextBox.Text))
-                    dialog.SelectedPath = HsPathTextBox.Text;
+                if (HearthstoneLocator.TryNormalizeCustomDirectory(HsPathTextBox.Text, out var currentPath)
+                    && !string.IsNullOrEmpty(currentPath)
+                    && Directory.Exists(currentPath))
+                    dialog.SelectedPath = currentPath;
 
                 if (dialog.ShowDialog(new Win32WindowOwner(this)) == System.Windows.Forms.DialogResult.OK)
+                {
+                    ClearHsPathError();
                     HsPathTextBox.Text = dialog.SelectedPath;
+                }
             }
+        }
+
+        private void HsPathTextBox_TextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (hsPathInvalid)
+                ClearHsPathError();
+        }
+
+        private void ShowHsPathError()
+        {
+            hsPathInvalid = true;
+            HsPathErrorText.Text = Localization.Get("HsPathInvalid");
+            HsPathErrorText.Visibility = Visibility.Visible;
+        }
+
+        private void ClearHsPathError()
+        {
+            hsPathInvalid = false;
+            HsPathErrorText.Text = string.Empty;
+            HsPathErrorText.Visibility = Visibility.Collapsed;
         }
 
         private void VerboseLoggingCheck_Changed(object sender, RoutedEventArgs e)
@@ -1280,6 +1321,8 @@ namespace HS_Reconnector.UI
         private void HotkeyBox_GotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
         {
             ClearHotkeyError();
+            hotkeyBeforeEdit = draftHotkey;
+            modifiersBeforeEdit = draftModifiers;
             controller.SuspendHotkey(true);
             HotkeyBox.Text = Localization.Get("OptHotkeyPrompt");
         }
@@ -1309,11 +1352,27 @@ namespace HS_Reconnector.UI
 
         private void HotkeyBox_PreviewKeyDown(object sender, KeyEventArgs e)
         {
-            e.Handled = true;
-
             var key = e.Key == Key.System ? e.SystemKey : e.Key;
             if (key == Key.ImeProcessed)
                 key = e.ImeProcessedKey;
+
+            var modifiers = ReadKeyboardModifiers();
+            if (key == Key.Tab && (modifiers == HotkeyModifiers.None || modifiers == HotkeyModifiers.Shift))
+                return;
+
+            e.Handled = true;
+
+            if (key == Key.Escape && modifiers == HotkeyModifiers.None)
+            {
+                draftHotkey = hotkeyBeforeEdit;
+                draftModifiers = modifiersBeforeEdit;
+                HotkeyBox.Text = FormatHotkey(draftModifiers, draftHotkey);
+                var focusScope = FocusManager.GetFocusScope(HotkeyBox);
+                if (focusScope != null)
+                    FocusManager.SetFocusedElement(focusScope, null);
+                Keyboard.ClearFocus();
+                return;
+            }
 
             if (IsModifierKey(key))
                 return;
@@ -1324,7 +1383,6 @@ namespace HS_Reconnector.UI
                 return;
             }
 
-            var modifiers = ReadKeyboardModifiers();
             if (modifiers == HotkeyModifiers.None)
             {
                 HotkeyBox.Text = Localization.Get("OptHotkeyNeedMod");

@@ -141,8 +141,8 @@ namespace HS_Reconnector.Core
 
             if (!string.Equals(lastCustomHsDirectory, settings.CustomHearthstoneDirectory, StringComparison.OrdinalIgnoreCase))
             {
-                lastCustomHsDirectory = settings.CustomHearthstoneDirectory;
                 RestartLogDiscovery("Hearthstone folder setting changed");
+                lastCustomHsDirectory = settings.CustomHearthstoneDirectory;
             }
 
             var hotkeyApplied = true;

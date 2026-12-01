@@ -184,10 +184,10 @@ namespace HS_Reconnector.Core
             if (double.IsInfinity(OverlayTop))
                 OverlayTop = double.NaN;
 
-            if (CustomHearthstoneDirectory == null)
-                CustomHearthstoneDirectory = string.Empty;
+            if (HearthstoneLocator.TryNormalizeCustomDirectory(CustomHearthstoneDirectory, out var normalizedDirectory))
+                CustomHearthstoneDirectory = normalizedDirectory;
             else
-                CustomHearthstoneDirectory = CustomHearthstoneDirectory.Trim();
+                CustomHearthstoneDirectory = string.Empty;
 
             if (!string.Equals(Language, "en", StringComparison.OrdinalIgnoreCase)
                 && !string.Equals(Language, "ru", StringComparison.OrdinalIgnoreCase))

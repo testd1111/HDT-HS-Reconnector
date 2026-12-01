@@ -291,7 +291,7 @@ namespace HS_Reconnector.UI
             try
             {
                 var regionTask = Task.FromResult(region);
-                if (Settings.ShowRegion && Settings.Region == "Auto" && region == null
+                if (Settings.ShowRegion && Settings.Region == "Auto"
                     && DateTime.UtcNow >= nextRegionCheck)
                 {
                     nextRegionCheck = DateTime.UtcNow.AddSeconds(15);

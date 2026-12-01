@@ -712,16 +712,22 @@
                         </Grid>
 
                         <TextBlock x:Name="OptHsPathLabel" Text="Hearthstone Folder (auto if empty)" Foreground="#DCE4EE" Margin="0,0,0,6" />
-                        <Grid Margin="0,0,0,18">
+                        <Grid Margin="0,0,0,4">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <TextBox x:Name="HsPathTextBox" Margin="0,0,8,0" />
+                            <TextBox x:Name="HsPathTextBox" Margin="0,0,8,0" TextChanged="HsPathTextBox_TextChanged" />
                             <Button x:Name="BrowseHsButton" Grid.Column="1" Style="{StaticResource SecondaryButton}" Click="BrowseHsButton_Click" Content="Browse..." />
                         </Grid>
+                        <TextBlock x:Name="HsPathErrorText"
+                                   Visibility="Collapsed"
+                                   Foreground="#FF9AA2"
+                                   FontSize="11.5"
+                                   TextWrapping="Wrap"
+                                   Margin="0,0,0,4" />
 
-                        <DockPanel>
+                        <DockPanel Margin="0,14,0,0">
                             <TextBlock x:Name="BehaviorGitHubText"
                                        DockPanel.Dock="Left"
                                        VerticalAlignment="Center"
