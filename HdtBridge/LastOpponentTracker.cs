@@ -102,6 +102,9 @@ namespace HdtBridge
         private int? predamageAmount;
         private EarlyPredamageState earlyPredamage;
         private int? lastRecruitRound;
+        private int lastRecruitLocalPlayerId;
+        private int lastRecruitGameStartGen;
+        private int lastRecruitReconnectGen;
         private Dictionary<int, int> lastRecruitDurabilityByPlayerId;
         private HashSet<int> lastRecruitGhostPlayerIds;
         private bool restoredAtCombatStart;
@@ -126,6 +129,7 @@ namespace HdtBridge
         private int gameStartGeneration;
         private int playerTurnStartGeneration;
         private int turnStartCompletionRequested;
+        private int reconnectTriggeredGeneration;
 
         public LastOpponentTracker()
         {
@@ -197,6 +201,7 @@ namespace HdtBridge
         {
             lock (sync)
             {
+                reconnectTriggeredGeneration++;
                 if (activeCombatOpponentId.HasValue && activeCombatOpponentId.Value > 0)
                 {
                     completionInterrupted = true;
@@ -302,6 +307,19 @@ namespace HdtBridge
                         BeginCombatCompletionLocked(interrupted: !completedNormally || completionInterrupted);
                     }
 
+                    if (!activeCombatOpponentId.HasValue
+                        && !completionPending
+                        && !combat
+                        && earlyPredamage == null
+                        && scheduledOpponentId.HasValue
+                        && scheduledRound.HasValue
+                        && round == scheduledRound.Value + 1
+                        && lastCountedRound != scheduledRound.Value)
+                    {
+                        PromoteSkippedCombatLocked(game, localPlayerId);
+                        BeginCombatCompletionLocked(interrupted: true);
+                    }
+
                     if (Interlocked.Exchange(ref turnStartCompletionRequested, 0) != 0 && activeCombatOpponentId.HasValue)
                         BeginCombatCompletionLocked(interrupted: false);
                     if (wasCombat == true && !combat)
@@ -382,35 +400,47 @@ namespace HdtBridge
                     }
                     else if (!completionPending && round > 0)
                     {
-                        if (earlyPredamage != null && (earlyPredamage.Round < round || lastCountedRound == earlyPredamage.Round))
-                            earlyPredamage = null;
-
-                        if (players.Count > 0)
+                        var currentGenForRecruit = Volatile.Read(ref gameStartGeneration);
+                        var regressedRound = (scheduledRound.HasValue && round < scheduledRound.Value)
+                            || (lastRecruitRound.HasValue && round < lastRecruitRound.Value);
+                        var transientReconnectSameRound = lastRecruitRound == round
+                            && (currentGenForRecruit != lastRecruitGameStartGen
+                                || reconnectTriggeredGeneration != lastRecruitReconnectGen);
+                        if (!regressedRound && !transientReconnectSameRound)
                         {
-                            var durMap = new Dictionary<int, int>(players.Count);
-                            var ghosts = new HashSet<int>();
-                            foreach (var p in players)
+                            if (earlyPredamage != null && (earlyPredamage.Round < round || lastCountedRound == earlyPredamage.Round))
+                                earlyPredamage = null;
+
+                            if (players.Count > 0)
                             {
-                                durMap[p.PlayerId] = p.Durability;
-                                if (p.Health <= 0)
-                                    ghosts.Add(p.PlayerId);
+                                var durMap = new Dictionary<int, int>(players.Count);
+                                var ghosts = new HashSet<int>();
+                                foreach (var p in players)
+                                {
+                                    durMap[p.PlayerId] = p.Durability;
+                                    if (p.Health <= 0)
+                                        ghosts.Add(p.PlayerId);
+                                }
+                                lastRecruitRound = round;
+                                lastRecruitLocalPlayerId = localPlayerId > 0 ? localPlayerId : lastRecruitLocalPlayerId;
+                                lastRecruitGameStartGen = currentGenForRecruit;
+                                lastRecruitReconnectGen = reconnectTriggeredGeneration;
+                                lastRecruitDurabilityByPlayerId = durMap;
+                                lastRecruitGhostPlayerIds = ghosts;
                             }
-                            lastRecruitRound = round;
-                            lastRecruitDurabilityByPlayerId = durMap;
-                            lastRecruitGhostPlayerIds = ghosts;
-                        }
 
-                        if (scheduled.HasValue && scheduled.Value > 0)
-                        {
-                            scheduledOpponentId = scheduled.Value;
-                            scheduledRound = round;
-                            scheduledIsGhost = IsGhost(players, scheduled.Value);
-                        }
-                        else if (scheduledRound != round)
-                        {
-                            scheduledOpponentId = null;
-                            scheduledRound = null;
-                            scheduledIsGhost = false;
+                            if (scheduled.HasValue && scheduled.Value > 0)
+                            {
+                                scheduledOpponentId = scheduled.Value;
+                                scheduledRound = round;
+                                scheduledIsGhost = IsGhost(players, scheduled.Value);
+                            }
+                            else if (scheduledRound != round)
+                            {
+                                scheduledOpponentId = null;
+                                scheduledRound = null;
+                                scheduledIsGhost = false;
+                            }
                         }
                     }
 
@@ -486,6 +516,43 @@ namespace HdtBridge
                 early.Round, early.OpponentId, early.OpponentWasGhost, early.Interrupted, early.DamagedPlayerId, early.DamageAmount));
         }
 
+        private void PromoteSkippedCombatLocked(object game, int fallbackLocalPlayerId)
+        {
+            var oppId = scheduledOpponentId.Value;
+            var combatRound = scheduledRound.Value;
+            var hasRecruitSnap = lastRecruitRound == combatRound && lastRecruitDurabilityByPlayerId != null;
+
+            activeCombatOpponentId = oppId;
+            activeCombatRound = combatRound;
+            activeCombatWasGhost = scheduledIsGhost
+                || (hasRecruitSnap && lastRecruitGhostPlayerIds != null && lastRecruitGhostPlayerIds.Contains(oppId));
+            scheduledOpponentId = null;
+            scheduledRound = null;
+            scheduledIsGhost = false;
+
+            localPlayerIdAtCombatStart = fallbackLocalPlayerId > 0 ? fallbackLocalPlayerId : lastRecruitLocalPlayerId;
+            localDurabilityAtStart = hasRecruitSnap && localPlayerIdAtCombatStart > 0
+                && lastRecruitDurabilityByPlayerId.TryGetValue(localPlayerIdAtCombatStart, out var ld)
+                ? (int?)ld
+                : null;
+            opponentDurabilityAtStart = hasRecruitSnap && lastRecruitDurabilityByPlayerId.TryGetValue(oppId, out var od)
+                ? (int?)od
+                : null;
+            predamagePlayerId = null;
+            predamageAmount = null;
+            completionPending = false;
+            completionInterrupted = true;
+            completionSupportedSinceUtc = null;
+            completionStableSinceUtc = null;
+            restoredAtCombatStart = IsReconnectedStats(game);
+            clientHandleAtCombatStart = GetClientHandle(game);
+            gameStartGenAtCombatStart = Volatile.Read(ref gameStartGeneration);
+            playerTurnStartGenAtCombatStart = Volatile.Read(ref playerTurnStartGeneration);
+            BridgeLogger.Debug(string.Format(
+                "LastOpponentTracker: promoted skipped combat round={0} opp={1} ghost={2} localDur={3} oppDur={4}",
+                combatRound, oppId, activeCombatWasGhost, localDurabilityAtStart, opponentDurabilityAtStart));
+        }
+
         private void BeginCombatCompletionLocked(bool interrupted)
         {
             if (!activeCombatOpponentId.HasValue)
@@ -539,16 +606,23 @@ namespace HdtBridge
                 return;
             }
 
-            if (!completionStableSinceUtc.HasValue)
+            if (resultStateReady)
             {
-                completionStableSinceUtc = nowUtc;
-                return;
-            }
+                if (!completionStableSinceUtc.HasValue)
+                {
+                    completionStableSinceUtc = nowUtc;
+                    return;
+                }
 
-            var elapsed = nowUtc - completionStableSinceUtc.Value;
-            var ready = resultStateReady ? elapsed >= ResultDelay : elapsed >= MissingDataTimeout;
-            if (!ready)
-                return;
+                if (nowUtc - completionStableSinceUtc.Value < ResultDelay)
+                    return;
+            }
+            else
+            {
+                completionStableSinceUtc = null;
+                if (nowUtc - completionSupportedSinceUtc.Value < MissingDataTimeout)
+                    return;
+            }
 
             if (completionInterrupted)
             {
@@ -760,6 +834,9 @@ namespace HdtBridge
             scheduledRound = null;
             scheduledIsGhost = false;
             lastRecruitRound = null;
+            lastRecruitLocalPlayerId = 0;
+            lastRecruitGameStartGen = Volatile.Read(ref gameStartGeneration);
+            lastRecruitReconnectGen = reconnectTriggeredGeneration;
             lastRecruitDurabilityByPlayerId = null;
             lastRecruitGhostPlayerIds = null;
             lastCountedRound = null;

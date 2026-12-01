@@ -2037,6 +2037,147 @@ class TestHarness
             }
         });
 
+        Test("LastOpponentTracker computes skipped combat result after pre-combat reconnect for living and ghost opponents", () =>
+        {
+            Hearthstone_Deck_Tracker.API.GameEvents.Reset();
+            var game = new Hearthstone_Deck_Tracker.Hearthstone.GameV2();
+            var overlay = new Hearthstone_Deck_Tracker.Windows.OverlayWindow();
+            Hearthstone_Deck_Tracker.Core.Game = game;
+            Hearthstone_Deck_Tracker.Core.Overlay = overlay;
+            try
+            {
+                game.IsInMenu = false;
+                game.IsBattlegroundsMatch = true;
+                game.IsBattlegroundsSoloMatch = true;
+                game.CurrentGameType = "GT_BATTLEGROUNDS";
+                game.MetaData.ServerInfo.GameHandle = 777555u;
+                game.CurrentGameStats = new Hearthstone_Deck_Tracker.Hearthstone.FakeGameStats
+                {
+                    GameId = Guid.NewGuid(),
+                    StartTime = DateTime.UtcNow.AddMinutes(-1),
+                    Result = "None"
+                };
+
+                var playerEntity = new Hearthstone_Deck_Tracker.Hearthstone.Entities.Entity(1);
+                playerEntity.SetTag(HearthDb.Enums.GameTag.PLAYER_ID, 1);
+                game.PlayerEntity = playerEntity;
+
+                var savedHeroes = new Dictionary<int, Hearthstone_Deck_Tracker.Hearthstone.Entities.Entity>();
+                for (var p = 1; p <= 8; p++)
+                {
+                    var h = new Hearthstone_Deck_Tracker.Hearthstone.Entities.Entity(100 + p)
+                    {
+                        CardId = "HERO_" + p,
+                        IsHero = true,
+                        Health = p == 3 ? 0 : 30
+                    };
+                    h.SetTag(HearthDb.Enums.GameTag.PLAYER_ID, p);
+                    h.SetTag(HearthDb.Enums.GameTag.PLAYER_LEADERBOARD_PLACE, p);
+                    h.SetTag(HearthDb.Enums.GameTag.ARMOR, p == 3 ? 0 : 5);
+                    game.Entities[100 + p] = h;
+                    savedHeroes[100 + p] = h;
+                }
+
+                using (var tracker = new HdtBridge.LastOpponentTracker())
+                {
+                    tracker.TrySubscribeGameEvents();
+                    var t = DateTime.UtcNow;
+
+                    // 1. Round 1 pre-combat reconnect -> transient round 1 dump + delayed entities on round 2 -> Win 15 vs opp 2
+                    game.TurnNumber = 1;
+                    game.IsBattlegroundsCombatPhase = false;
+                    playerEntity.SetTag(HearthDb.Enums.GameTag.NEXT_OPPONENT_PLAYER_ID, 2);
+                    tracker.ProcessTick(game, overlay, t);
+
+                    // User reconnects BEFORE combat starts (combat phase is never observed!)
+                    tracker.OnReconnectTriggered();
+                    game.IsInMenu = true;
+                    tracker.ProcessTick(game, overlay, t = t.AddMilliseconds(250));
+                    Hearthstone_Deck_Tracker.API.GameEvents.OnGameStart.Execute();
+                    game.IsInMenu = false;
+
+                    // Simulate transient reconnect tick still reporting TurnNumber=1 with post-combat health and next opp
+                    savedHeroes[102].Health = 20;
+                    savedHeroes[102].SetTag(HearthDb.Enums.GameTag.ARMOR, 0); // 35 -> 20 = 15 dmg
+                    playerEntity.SetTag(HearthDb.Enums.GameTag.NEXT_OPPONENT_PLAYER_ID, 4);
+                    playerEntity.SetTag(HearthDb.Enums.GameTag.BACON_WON_LAST_COMBAT, 1);
+                    tracker.ProcessTick(game, overlay, t = t.AddMilliseconds(250));
+
+                    // Round 2 arrives while Entities are temporarily empty -> waits for entities, then finalizes after ResultDelay
+                    game.Entities.Clear();
+                    game.TurnNumber = 2;
+                    tracker.ProcessTick(game, overlay, t = t.AddMilliseconds(250));
+                    Check(!tracker.LastOpponentPlayerId.HasValue, "should wait for post-reconnect entities before finalizing");
+
+                    foreach (var kv in savedHeroes)
+                        game.Entities[kv.Key] = kv.Value;
+                    tracker.ProcessTick(game, overlay, t = t.AddMilliseconds(250));
+                    tracker.ProcessTick(game, overlay, t = t.AddMilliseconds(250));
+                    Check(tracker.LastOpponentPlayerId == 2
+                        && tracker.LastOutcome == HdtBridge.CombatOutcome.Win
+                        && tracker.LastDamage == 15,
+                        "pre-combat reconnect living win expected Win 15 vs opp 2, got opp=" + tracker.LastOpponentPlayerId
+                        + " out=" + tracker.LastOutcome + " dmg=" + tracker.LastDamage);
+
+                    // 2. Round 2 pre-combat reconnect -> Round 3 Loss 7 vs opp 4 (opp 4 was scheduled on Round 2!)
+                    tracker.OnReconnectTriggered();
+                    savedHeroes[101].SetTag(HearthDb.Enums.GameTag.ARMOR, 0);
+                    savedHeroes[101].Health = 28; // 35 -> 28 = 7 dmg taken
+                    playerEntity.SetTag(HearthDb.Enums.GameTag.BACON_WON_LAST_COMBAT, 0);
+                    playerEntity.SetTag(HearthDb.Enums.GameTag.NEXT_OPPONENT_PLAYER_ID, 3);
+                    game.TurnNumber = 3;
+                    tracker.ProcessTick(game, overlay, t = t.AddMilliseconds(250));
+                    tracker.ProcessTick(game, overlay, t = t.AddMilliseconds(250));
+                    Check(tracker.LastOpponentPlayerId == 4
+                        && tracker.LastOutcome == HdtBridge.CombatOutcome.Loss
+                        && tracker.LastDamage == 7,
+                        "pre-combat reconnect living loss expected Loss 7 vs opp 4, got opp=" + tracker.LastOpponentPlayerId
+                        + " out=" + tracker.LastOutcome + " dmg=" + tracker.LastDamage);
+
+                    // 3. Round 3 pre-combat reconnect vs ghost (opp 3) -> Round 4 Win (dot: LastDamage == null)
+                    tracker.OnReconnectTriggered();
+                    playerEntity.SetTag(HearthDb.Enums.GameTag.BACON_WON_LAST_COMBAT, 1);
+                    playerEntity.SetTag(HearthDb.Enums.GameTag.NEXT_OPPONENT_PLAYER_ID, 3);
+                    game.TurnNumber = 4;
+                    tracker.ProcessTick(game, overlay, t = t.AddMilliseconds(250));
+                    tracker.ProcessTick(game, overlay, t = t.AddMilliseconds(250));
+                    Check(tracker.LastOpponentPlayerId == 3
+                        && tracker.LastOutcome == HdtBridge.CombatOutcome.Win
+                        && tracker.LastDamage == null,
+                        "pre-combat reconnect ghost win expected Win null vs opp 3, got opp=" + tracker.LastOpponentPlayerId
+                        + " out=" + tracker.LastOutcome + " dmg=" + tracker.LastDamage);
+
+                    // 4. Round 4 pre-combat reconnect vs ghost (opp 3) -> Round 5 Draw 0
+                    tracker.OnReconnectTriggered();
+                    playerEntity.SetTag(HearthDb.Enums.GameTag.BACON_WON_LAST_COMBAT, 0);
+                    playerEntity.SetTag(HearthDb.Enums.GameTag.NEXT_OPPONENT_PLAYER_ID, 5);
+                    game.TurnNumber = 5;
+                    tracker.ProcessTick(game, overlay, t = t.AddMilliseconds(250));
+                    tracker.ProcessTick(game, overlay, t = t.AddMilliseconds(250));
+                    Check(tracker.LastOpponentPlayerId == 3
+                        && tracker.LastOutcome == HdtBridge.CombatOutcome.Draw
+                        && tracker.LastDamage == 0,
+                        "pre-combat reconnect ghost draw expected Draw 0 vs opp 3, got opp=" + tracker.LastOpponentPlayerId
+                        + " out=" + tracker.LastOutcome + " dmg=" + tracker.LastDamage);
+
+                    // 5. Missing 2 rounds (Round 5 -> Round 7) must NOT misattribute Round 5's opponent (5)
+                    tracker.OnReconnectTriggered();
+                    game.TurnNumber = 7;
+                    playerEntity.SetTag(HearthDb.Enums.GameTag.NEXT_OPPONENT_PLAYER_ID, 6);
+                    tracker.ProcessTick(game, overlay, t = t.AddMilliseconds(250));
+                    tracker.ProcessTick(game, overlay, t = t.AddMilliseconds(250));
+                    Check(tracker.LastOpponentPlayerId == 3,
+                        "skipping 2+ rounds misattributed Round 5 opponent: got opp=" + tracker.LastOpponentPlayerId);
+                }
+            }
+            finally
+            {
+                Hearthstone_Deck_Tracker.API.GameEvents.Reset();
+                Hearthstone_Deck_Tracker.Core.Game = null;
+                Hearthstone_Deck_Tracker.Core.Overlay = null;
+            }
+        });
+
         Console.WriteLine("Failures: " + failures);
         return failures == 0 ? 0 : 1;
     }
