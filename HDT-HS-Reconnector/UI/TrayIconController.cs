@@ -162,7 +162,8 @@ namespace HS_Reconnector.UI
                 var hIcon = bmp.GetHicon();
                 try
                 {
-                    return (Icon)Icon.FromHandle(hIcon).Clone();
+                    using (var temp = Icon.FromHandle(hIcon))
+                        return (Icon)temp.Clone();
                 }
                 finally
                 {

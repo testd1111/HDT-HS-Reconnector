@@ -48,3 +48,18 @@ The optional in-game overlay shows match-server latency and region. Enable it un
 ## Download
 
 [![Latest release](https://img.shields.io/github/v/release/testd1111/HDT-HS-Reconnector?style=flat&label=release&color=007ec6)](https://github.com/testd1111/HDT-HS-Reconnector/releases/latest) [![Total downloads](https://img.shields.io/github/downloads/testd1111/HDT-HS-Reconnector/total?style=flat&label=downloads&color=a4a61d)](https://github.com/testd1111/HDT-HS-Reconnector/releases)
+
+## ☕ Support development
+
+If you find this project useful, you can support its continued development.
+
+- **Boosty** — [boosty.to/numbereleven](https://boosty.to/numbereleven)
+- **Telegram Wallet** — USDT on the TON network
+
+![TON wallet QR code](.github/assets/TON.png)
+
+~~~
+UQCPR4mSZ_FgQ54Ng-0pHg8ZuBA3OtPQFccw9CKCyFGWBPFU
+~~~
+
+Thank you for your support!

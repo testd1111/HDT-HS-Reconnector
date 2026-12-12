@@ -159,40 +159,48 @@ namespace HS_Reconnector.Core
 
                     foreach (var subKeyName in uninstall.GetSubKeyNames())
                     {
-                        using (var subKey = uninstall.OpenSubKey(subKeyName))
+                        try
                         {
-                            var displayName = subKey?.GetValue("DisplayName") as string;
-                            if (string.IsNullOrEmpty(displayName)
-                                || displayName.IndexOf("Hearthstone Deck Tracker", StringComparison.OrdinalIgnoreCase) < 0)
+                            using (var subKey = uninstall.OpenSubKey(subKeyName))
                             {
-                                continue;
-                            }
-
-                            var installLocation = subKey.GetValue("InstallLocation") as string;
-                            if (!string.IsNullOrEmpty(installLocation))
-                            {
-                                var currentExe = Path.Combine(installLocation, "current", HdtExeName);
-                                if (File.Exists(currentExe))
-                                    return currentExe;
-
-                                var directExe = Path.Combine(installLocation, HdtExeName);
-                                if (File.Exists(directExe))
-                                    return directExe;
-                            }
-
-                            var displayIcon = subKey.GetValue("DisplayIcon") as string;
-                            if (!string.IsNullOrEmpty(displayIcon))
-                            {
-                                var cleaned = displayIcon.Trim().Trim('"');
-                                var commaIndex = cleaned.IndexOf(',');
-                                if (commaIndex > 0)
-                                    cleaned = cleaned.Substring(0, commaIndex).Trim();
-                                if (File.Exists(cleaned)
-                                    && cleaned.EndsWith(HdtExeName, StringComparison.OrdinalIgnoreCase))
+                                var displayName = subKey?.GetValue("DisplayName") as string;
+                                if (string.IsNullOrEmpty(displayName)
+                                    || displayName.IndexOf("Hearthstone Deck Tracker", StringComparison.OrdinalIgnoreCase) < 0)
                                 {
-                                    return cleaned;
+                                    continue;
+                                }
+
+                                var installLocation = subKey.GetValue("InstallLocation") as string;
+                                if (HearthstoneLocator.TryNormalizeCustomDirectory(installLocation, out var normalizedLocation)
+                                    && !string.IsNullOrEmpty(normalizedLocation))
+                                {
+                                    var currentExe = Path.Combine(normalizedLocation, "current", HdtExeName);
+                                    if (File.Exists(currentExe))
+                                        return currentExe;
+
+                                    var directExe = Path.Combine(normalizedLocation, HdtExeName);
+                                    if (File.Exists(directExe))
+                                        return directExe;
+                                }
+
+                                var displayIcon = subKey.GetValue("DisplayIcon") as string;
+                                if (!string.IsNullOrEmpty(displayIcon))
+                                {
+                                    var cleaned = displayIcon.Trim().Trim('"');
+                                    var commaIndex = cleaned.IndexOf(',');
+                                    if (commaIndex > 0)
+                                        cleaned = cleaned.Substring(0, commaIndex).Trim().Trim('"');
+                                    if (File.Exists(cleaned)
+                                        && cleaned.EndsWith(HdtExeName, StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        return cleaned;
+                                    }
                                 }
                             }
+                        }
+                        catch
+                        {
+                            // Skip inaccessible or malformed uninstall subkey.
                         }
                     }
                 }

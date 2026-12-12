@@ -2246,6 +2246,34 @@ class TestHarness
             }
         });
 
+        Test("HotkeyManager rejects unmapped keys and Localization contains Donate/GitHub keys", () =>
+        {
+            using (var manager = new HotkeyManager())
+            {
+                Check(!manager.Register(Key.DeadCharProcessed, HotkeyModifiers.Control), "unmapped dead key should be rejected");
+            }
+
+            foreach (var key in new[]
+            {
+                "GitHubLinkTooltip",
+                "BtnDonate",
+                "DonateTooltip",
+                "DonateTitle",
+                "DonateHeader",
+                "DonateIntro",
+                "DonateOpenBoosty",
+                "DonateTonSubtitle",
+                "DonateCopy",
+                "DonateCopied",
+                "DonateThanks",
+                "BtnClose"
+            })
+            {
+                var val = HS_Reconnector.Core.Localization.Get(key);
+                Check(!string.IsNullOrWhiteSpace(val) && val != key, "missing localization key: " + key);
+            }
+        });
+
         Console.WriteLine("Failures: " + failures);
         return failures == 0 ? 0 : 1;
     }

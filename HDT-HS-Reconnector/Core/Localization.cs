@@ -167,7 +167,18 @@ namespace HS_Reconnector.Core
             ["UpdateLatest"] = "latest",
             ["UpdateAvailable"] = "update v{0}",
             ["UpdateOpenTooltip"] = "Open the latest release download page",
-            ["UpdateFailed"] = "check failed"
+            ["UpdateFailed"] = "check failed",
+            ["BtnDonate"] = "Support",
+            ["DonateTooltip"] = "Support development (Boosty / USDT TON)",
+            ["DonateTitle"] = "Support development",
+            ["DonateHeader"] = "Support HDT-HS-Reconnector",
+            ["DonateIntro"] = "If you find this project useful, you can support its continued development.",
+            ["DonateOpenBoosty"] = "Open Boosty",
+            ["DonateTonSubtitle"] = "USDT on the TON network",
+            ["DonateCopy"] = "Copy",
+            ["DonateCopied"] = "Copied!",
+            ["DonateThanks"] = "Thank you for your support!",
+            ["BtnClose"] = "Close"
         };
 
         private static readonly Dictionary<string, string> Ru = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -329,7 +340,18 @@ namespace HS_Reconnector.Core
             ["UpdateLatest"] = "актуальна",
             ["UpdateAvailable"] = "доступна v{0}",
             ["UpdateOpenTooltip"] = "Открыть страницу скачивания последнего релиза",
-            ["UpdateFailed"] = "ошибка проверки"
+            ["UpdateFailed"] = "ошибка проверки",
+            ["BtnDonate"] = "Поддержать",
+            ["DonateTooltip"] = "Поддержать разработку (Boosty / USDT TON)",
+            ["DonateTitle"] = "Поддержать разработку",
+            ["DonateHeader"] = "Поддержать HDT-HS-Reconnector",
+            ["DonateIntro"] = "Если проект оказался полезен, вы можете поддержать его дальнейшее развитие.",
+            ["DonateOpenBoosty"] = "Открыть Boosty",
+            ["DonateTonSubtitle"] = "USDT в сети TON",
+            ["DonateCopy"] = "Копировать",
+            ["DonateCopied"] = "Скопировано!",
+            ["DonateThanks"] = "Спасибо за поддержку!",
+            ["BtnClose"] = "Закрыть"
         };
 
         public static bool IsRussian

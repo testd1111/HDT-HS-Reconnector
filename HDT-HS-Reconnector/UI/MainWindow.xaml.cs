@@ -322,6 +322,8 @@ namespace HS_Reconnector.UI
             HeaderTitle.Text = Localization.Get("AppTitle");
             CheckUpdatesButton.ToolTip = Localization.Get("UpdateCheckTooltip");
             RenderVersionText();
+            DonateButtonText.Text = Localization.Get("BtnDonate");
+            DonateButton.ToolTip = Localization.Get("DonateTooltip");
             StatusCardTitle.Text = Localization.Get("StatusCardTitle");
             LabelHdt.Text = Localization.Get("LabelHdt") + ":";
             LabelHdtBridge.Text = Localization.Get("LabelHdtBridge") + ":";
@@ -1374,7 +1376,7 @@ namespace HS_Reconnector.UI
                 return;
             }
 
-            if (IsModifierKey(key))
+            if (IsModifierKey(key) || key == Key.None || KeyInterop.VirtualKeyFromKey(key) == 0)
                 return;
 
             if (key == Key.F12)
@@ -1596,16 +1598,17 @@ namespace HS_Reconnector.UI
             BehaviorGitHubText.Inlines.Add(link);
         }
 
+        private void DonateButton_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new DonateWindow(this);
+            dialog.ShowDialog();
+        }
+
         private static void OpenRepositoryPage()
         {
             try
             {
-                var url = VersionChecker.BuildRepositoryUrl(VersionChecker.DefaultRepository);
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = url,
-                    UseShellExecute = true
-                });
+                DonateWindow.OpenExternalUrl(VersionChecker.BuildRepositoryUrl(VersionChecker.DefaultRepository));
             }
             catch (Exception ex)
             {
@@ -1617,12 +1620,7 @@ namespace HS_Reconnector.UI
         {
             try
             {
-                var url = VersionChecker.BuildReleasePageUrl(repository);
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = url,
-                    UseShellExecute = true
-                });
+                DonateWindow.OpenExternalUrl(VersionChecker.BuildReleasePageUrl(repository));
             }
             catch (Exception ex)
             {

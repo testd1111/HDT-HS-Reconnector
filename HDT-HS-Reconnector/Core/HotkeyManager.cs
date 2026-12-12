@@ -44,6 +44,13 @@ namespace HS_Reconnector.Core
                 return false;
             }
 
+            var virtualKey = KeyInterop.VirtualKeyFromKey(key);
+            if (virtualKey == 0)
+            {
+                AppLogger.Error("Refusing to register unmapped global hotkey: " + key);
+                return false;
+            }
+
             if (registered && currentKey == key && currentModifiers == modifiers)
                 return true;
 
@@ -53,7 +60,6 @@ namespace HS_Reconnector.Core
 
             Unregister();
 
-            var virtualKey = KeyInterop.VirtualKeyFromKey(key);
             registered = Win32.RegisterHotKey(messageWindow.Handle, HotkeyId, (uint)modifiers | ModNoRepeat, (uint)virtualKey);
             if (registered)
             {
